@@ -1,0 +1,11 @@
+.env
+.env.example
+.git
+.gitignore
+.venv
+.vscode/
+.python-version
+__pycache__/
+*.pyc
+.DS_Store
+README.md
