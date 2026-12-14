@@ -1,6 +1,7 @@
 # Here I have defined a LangGraph graph to process multiple images asynchronously, extract structured metrics and trends using a VLM from Hugging Face, compare the results across images, and synthesize an executive summary with optional human review.
 
 
+import asyncio          # To limit concurrent vision calls and avoid rate-limit bursts
 import operator         # To perform functional programming operations
 import os               # To read environment variables
 from typing import Annotated, List, Optional, TypedDict                 # To define structured data types
@@ -18,7 +19,12 @@ llm = ChatGoogleGenerativeAI(
     model="gemini-3.8-flash",
     temperature=0.1,
     google_api_key=os.getenv("GOOGLE_API_KEY"),
+    max_retries=4,
+    timeout=60,
 )
+
+# Limit concurrent Hugging Face vision extractions to avoid upstream 429 bursts
+vision_semaphore = asyncio.Semaphore(1)
 
 
 # Define a class to represent the state of the graph
@@ -45,10 +51,11 @@ def fan_out_images(state: GraphState) -> List[Send]:
 # Define the worker node that extracts structured data from a single image
 async def extract_image_fn(state: dict) -> dict:
     """Worker node that extracts structured data from one image."""
-    extraction = await extract_single_image(
-        image_payload=state["image_payload"],
-        user_question=state["user_question"],
-    )
+    async with vision_semaphore:
+        extraction = await extract_single_image(
+            image_payload=state["image_payload"],
+            user_question=state["user_question"],
+        )
     return {"extractions": [extraction]}
 
 

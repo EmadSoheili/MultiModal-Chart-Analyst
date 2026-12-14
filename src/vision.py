@@ -1,6 +1,7 @@
 # Here I have defined functions to preprocess images and extract structured metrics and trends using a VLM from Hugging Face.
 
 
+import asyncio          # To pause between retries when rate limited
 import base64           # To encode the image to base64
 import io               # To handle image data in memory
 import json             # To handle JSON data
@@ -11,7 +12,9 @@ from src.schemas import ImageExtraction                 # To use the defined sch
 
 
 MAX_DIMENSION = 1536                                    # Maximum dimension for the image to be sent to the model
-VLM_MODEL = 'Qwen/Qwen3-VL-8B-Instruct'                 # An Image-Text-to-Text model for visual language understanding from Hugging Face
+VLM_MODEL = 'Qwen/Qwen3.5-9B'                           # An Image-Text-to-Text model for visual language understanding from Hugging Face
+MAX_RETRIES = 3                                         # Number of retry attempts for rate limits
+BACKOFF_SECONDS = [2.0, 4.0, 8.0]                       # Wait times before each retry attempt
 
 
 # Define a function to preprocess the image before sending it to the model
@@ -64,20 +67,26 @@ def _strip_json_fences(raw_text: str) -> str:
     return cleaned.strip()              # Return the cleaned text without leading/trailing whitespace
 
 
+def _is_rate_limit_error(exc: Exception) -> bool:
+    """Return True when an exception indicates an upstream 429 or rate limit."""
+    message = str(exc).lower()
+    return "429" in message or "too many requests" in message or "rate limit" in message
+
+
 # Define an asynchronous function to extract structured metrics and trends from a single image using Qwen's visual language model
 async def extract_single_image(
         image_payload: dict,
         user_question: str
 ) -> ImageExtraction:
-    """Extract structured metrics and trends from one image using Qwen's visual language model (Qwen3-VL)."""
+    """Extract structured metrics and trends from one image using Qwen's visual language model (Qwen3.5-9B)."""
     b64_url = image_payload["b64_url"]          # Get the base64 URL of the image from the payload
     filename = image_payload["filename"]        # Get the filename of the image from the payload
     index = image_payload["index"]              # Get the index of the image from the payload
 
 
-    # Initialize the Hugging Face Inference client with the API token, either from the provided client or from the environment variable.
-    TOKEN = os.environ.get("HUGGINGFACEHUB_API_TOKEN")
-    hf_client = AsyncInferenceClient(token=TOKEN)
+    # Initialize the Hugging Face Inference client with the API token from environment variables.
+    token = os.environ.get("HUGGINGFACEHUB_API_TOKEN") or os.environ.get("HF_TOKEN")
+    hf_client = AsyncInferenceClient(token=token)
 
 
     # Define the system prompt for the model, instructing it to return only valid JSON matching the specified schema
@@ -114,29 +123,35 @@ async def extract_single_image(
     ]
 
 
-    # Call the Hugging Face Inference API to get the model's response, parse the JSON output, and return it as an ImageExtraction object.
-    try:
-        response = await hf_client.chat_completion(
-            model=VLM_MODEL,
-            messages=messages,
-            max_tokens=1500,
-            temperature=0.1,        # Set temperature to 0.1 for almost deterministic output. It is not 0 to avoid the some VLM models rejecting the request. This is a safe compromise for VLM models.
-        )
+    # Call the Hugging Face Inference API with retry backoff on rate limits, parse JSON, and return ImageExtraction.
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            response = await hf_client.chat_completion(
+                model=VLM_MODEL,
+                messages=messages,
+                max_tokens=1500,
+                temperature=0.1,        # Set temperature to 0.1 for almost deterministic output. It is not 0 to avoid the some VLM models rejecting the request. This is a safe compromise for VLM models.
+            )
 
-        parsed = json.loads(_strip_json_fences(response.choices[0].message.content))        # Parse the JSON response after stripping any code fences
-        parsed["image_index"] = index           # Add/overwrite the image index to the parsed result
-        parsed["filename"] = filename           # Add/overwrite the filename to the parsed result
-        return ImageExtraction(**parsed)        # Return the parsed result as an ImageExtraction object
+            parsed = json.loads(_strip_json_fences(response.choices[0].message.content))        # Parse the JSON response after stripping any code fences
+            parsed["image_index"] = index           # Add/overwrite the image index to the parsed result
+            parsed["filename"] = filename           # Add/overwrite the filename to the parsed result
+            return ImageExtraction(**parsed)        # Return the parsed result as an ImageExtraction object
 
-    # Handle any exceptions that may occur during the process.
-    except Exception as exc:
-        return ImageExtraction(
-            image_index=index,
-            filename=filename,
-            image_title="Extraction Error",
-            image_type="Unknown",
-            metrics=[],
-            observed_trends=[],
-            extraction_confidence=0.0,
-            ambiguities=[f"Failed to parse image: {exc}"],
-        )
+        # Retry on rate limit errors up to MAX_RETRIES, otherwise return a structured error object.
+        except Exception as exc:
+            if _is_rate_limit_error(exc) and attempt < MAX_RETRIES:
+                wait_seconds = BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+                await asyncio.sleep(wait_seconds)
+                continue
+
+            return ImageExtraction(
+                image_index=index,
+                filename=filename,
+                image_title="Extraction Error",
+                image_type="Unknown",
+                metrics=[],
+                observed_trends=[],
+                extraction_confidence=0.0,
+                ambiguities=[f"Failed to parse image: {exc}"],
+            )
