@@ -1,156 +1,210 @@
-import asyncio
 import json
+import os
+import secrets
 import uuid
-from typing import Any, Dict, List
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from pathlib import Path
+from typing import Any, AsyncIterator, Optional
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import BaseModel
+
+load_dotenv()
+
 from src.graph import graph
 from src.vision import preprocess_image
 
-app = FastAPI(title="Multimodal Chart & Screenshot Analyst API")
+app = FastAPI(
+    title="Multimodal Chart & Screenshot Analyst API",
+    version="0.1.0",
+)
 
-THREADS: Dict[str, Dict[str, Any]] = {}
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def verify_passkey(x_passkey: Optional[str] = Header(default=None, alias="X-Passkey")) -> None:
+    expected = os.getenv("DEMO_PASSKEY", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=500,
+            detail="Server passkey (DEMO_PASSKEY) is not configured.",
+        )
+    if not x_passkey or not secrets.compare_digest(x_passkey.strip(), expected):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing demo passkey.",
+        )
 
 
 class ResumeRequest(BaseModel):
     thread_id: str
-    human_review_notes: str
+    decision: str = "approve"
+    feedback: Optional[str] = None
 
 
-def _sse_event(event: str, data: dict) -> str:
-    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
-
-
-def _snapshot(thread_id: str) -> dict:
-    config = {"configurable": {"thread_id": thread_id}}
-    snap = graph.get_state(config)
-    values = snap.values or {}
-    interrupts = [
-        intr.value
-        for task in snap.tasks
-        for intr in getattr(task, "interrupts", ())
-    ]
+@app.get("/")
+def root() -> Any:
+    index_file = STATIC_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(str(index_file))
     return {
-        "thread_id": thread_id,
-        "next": list(snap.next),
-        "interrupted": len(interrupts) > 0,
-        "interrupts": interrupts,
-        "extractions_count": len(values.get("extractions") or []),
-        "analyst_output": (
-            values["analyst_output"].model_dump()
-            if values.get("analyst_output")
-            else None
-        ),
-        "executive_summary": (
-            values["executive_summary"].model_dump()
-            if values.get("executive_summary")
-            else None
-        ),
+        "service": "Multimodal Chart & Screenshot Analyst API",
+        "status": "running",
+        "docs": "/docs",
+        "health": "/health",
     }
 
 
 @app.get("/health")
-async def health() -> dict:
+def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/analyze/stream")
+def _sse_event(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, default=str)}\n\n"
+
+
+def _serialize_value(value: Any) -> Any:
+    if hasattr(value, "model_dump"):
+        return value.model_dump()
+    if isinstance(value, dict):
+        return {k: _serialize_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_serialize_value(item) for item in value]
+    return value
+
+
+@app.post("/analyze/stream", dependencies=[Depends(verify_passkey)])
 async def analyze_stream(
     user_question: str = Form(...),
-    files: List[UploadFile] = File(...),
+    files: list[UploadFile] = File(...),
+    thread_id: Optional[str] = Form(default=None),
 ) -> StreamingResponse:
-    if not files or len(files) > 5:
-        raise HTTPException(status_code=400, detail="Upload between 1 and 5 images.")
+    if not files:
+        raise HTTPException(status_code=400, detail="At least one file is required.")
 
-    image_payloads: List[dict] = []
-    for idx, file in enumerate(files):
-        raw_bytes = await file.read()
+    active_thread_id = thread_id or str(uuid.uuid4())
+    processed_images: list[dict[str, Any]] = []
+
+    for idx, uploaded in enumerate(files):
+        raw_bytes = await uploaded.read()
         if not raw_bytes:
-            raise HTTPException(status_code=400, detail=f"Empty file: {file.filename}")
-        image_payloads.append(
+            continue
+        try:
+            b64_url = preprocess_image(raw_bytes)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid image '{uploaded.filename or idx}': {exc}",
+            ) from exc
+
+        processed_images.append(
             {
                 "index": idx,
-                "filename": file.filename or f"image_{idx}.png",
-                "b64_url": preprocess_image(raw_bytes),
+                "filename": uploaded.filename or f"chart_{idx + 1}.png",
+                "content_type": uploaded.content_type or "image/png",
+                "size_bytes": len(raw_bytes),
+                "b64_url": b64_url,
             }
         )
 
-    thread_id = str(uuid.uuid4())
-    config = {"configurable": {"thread_id": thread_id}}
-    initial_state = {
-        "user_question": user_question,
-        "images": image_payloads,
-        "extractions": [],
-        "analyst_output": None,
-        "human_review_notes": None,
-        "executive_summary": None,
-    }
-    THREADS[thread_id] = {"status": "running"}
+    if not processed_images:
+        raise HTTPException(status_code=400, detail="Uploaded files were empty.")
 
-    async def event_generator():
+    async def event_generator() -> AsyncIterator[str]:
+        yield _sse_event(
+            {
+                "type": "status",
+                "thread_id": active_thread_id,
+                "message": f"Preprocessed {len(processed_images)} image(s). Running vision and analyst graph...",
+            }
+        )
+
+        if graph is None:
+            yield _sse_event(
+                {
+                    "type": "error",
+                    "thread_id": active_thread_id,
+                    "message": "LangGraph workflow failed to initialize.",
+                }
+            )
+            return
+
+        config = {"configurable": {"thread_id": active_thread_id}}
+        initial_state = {
+            "user_question": user_question,
+            "images": processed_images,
+        }
+
         try:
-            yield _sse_event("started", {"thread_id": thread_id, "image_count": len(image_payloads)})
-
             async for chunk in graph.astream(initial_state, config=config, stream_mode="updates"):
-                for node_name, node_output in chunk.items():
-                    if node_name == "__interrupt__":
-                        THREADS[thread_id]["status"] = "interrupted"
-                        yield _sse_event("interrupt", {"thread_id": thread_id, "interrupt": node_output})
-                    else:
-                        payload: Dict[str, Any] = {"thread_id": thread_id, "node": node_name}
-                        if isinstance(node_output, dict):
-                            if "extractions" in node_output:
-                                payload["extractions_added"] = len(node_output["extractions"])
-                            if node_output.get("analyst_output") is not None:
-                                payload["analyst_output"] = node_output["analyst_output"].model_dump()
-                            if node_output.get("executive_summary") is not None:
-                                payload["executive_summary"] = node_output["executive_summary"].model_dump()
-                        yield _sse_event("node_update", payload)
-                await asyncio.sleep(0)
+                if "__interrupt__" in chunk:
+                    raw_interrupts = chunk["__interrupt__"]
+                    interrupt_payload = (
+                        raw_interrupts[0].value
+                        if isinstance(raw_interrupts, (list, tuple)) and raw_interrupts and hasattr(raw_interrupts[0], "value")
+                        else _serialize_value(raw_interrupts)
+                    )
+                    yield _sse_event(
+                        {
+                            "type": "interrupt",
+                            "thread_id": active_thread_id,
+                            "requires_human_input": True,
+                            "interrupt": _serialize_value(interrupt_payload),
+                        }
+                    )
+                    return
 
-            snap_data = _snapshot(thread_id)
-            THREADS[thread_id]["status"] = "interrupted" if snap_data["interrupted"] else "completed"
-            yield _sse_event("done", snap_data)
+                clean_chunk = _serialize_value(chunk)
+                yield _sse_event(
+                    {
+                        "type": "update",
+                        "thread_id": active_thread_id,
+                        "data": clean_chunk,
+                    }
+                )
 
+            yield _sse_event(
+                {
+                    "type": "done",
+                    "thread_id": active_thread_id,
+                    "requires_human_input": False,
+                }
+            )
         except Exception as exc:
-            THREADS[thread_id]["status"] = "error"
-            yield _sse_event("error", {"thread_id": thread_id, "detail": str(exc)})
+            yield _sse_event(
+                {
+                    "type": "error",
+                    "thread_id": active_thread_id,
+                    "message": str(exc),
+                }
+            )
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
-@app.post("/analyze/resume")
-async def analyze_resume(req: ResumeRequest) -> StreamingResponse:
-    if req.thread_id not in THREADS:
-        raise HTTPException(status_code=404, detail="Unknown thread_id.")
+@app.post("/analyze/resume", dependencies=[Depends(verify_passkey)])
+async def analyze_resume(req: ResumeRequest) -> dict[str, Any]:
+    if graph is None:
+        raise HTTPException(status_code=500, detail="LangGraph workflow is not initialized.")
 
     config = {"configurable": {"thread_id": req.thread_id}}
-    THREADS[req.thread_id]["status"] = "resuming"
+    resume_payload = {
+        "decision": req.decision,
+        "feedback": req.feedback or "",
+    }
 
-    async def resume_generator():
-        try:
-            yield _sse_event("resumed", {"thread_id": req.thread_id})
-
-            async for chunk in graph.astream(
-                Command(resume=req.human_review_notes),
-                config=config,
-                stream_mode="updates",
-            ):
-                for node_name, node_output in chunk.items():
-                    payload: Dict[str, Any] = {"thread_id": req.thread_id, "node": node_name}
-                    if isinstance(node_output, dict) and node_output.get("executive_summary") is not None:
-                        payload["executive_summary"] = node_output["executive_summary"].model_dump()
-                    yield _sse_event("node_update", payload)
-                await asyncio.sleep(0)
-
-            snap_data = _snapshot(req.thread_id)
-            THREADS[req.thread_id]["status"] = "completed"
-            yield _sse_event("done", snap_data)
-
-        except Exception as exc:
-            THREADS[req.thread_id]["status"] = "error"
-            yield _sse_event("error", {"thread_id": req.thread_id, "detail": str(exc)})
-
-    return StreamingResponse(resume_generator(), media_type="text/event-stream")
+    try:
+        final_state = await graph.ainvoke(Command(resume=resume_payload), config=config)
+        return {
+            "thread_id": req.thread_id,
+            "status": "completed",
+            "result": _serialize_value(final_state),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

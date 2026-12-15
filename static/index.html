@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multimodal Chart & Screenshot Analyst</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #e2e8f0; display: flex; justify-content: center; padding: 24px; }
+    .app { width: 100%; max-width: 860px; background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; }
+    .header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+    h1 { margin: 0; font-size: 20px; color: #f8fafc; }
+    .sub { margin: 0 0 14px; font-size: 13px; color: #94a3b8; }
+    .passkey-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+    .passkey-bar label { font-size: 13px; font-weight: 600; color: #cbd5e1; white-space: nowrap; }
+    .passkey-bar input { flex: 1; min-width: 180px; padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #1e293b; color: #f8fafc; }
+    .status-badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid #334155; background: #0f172a; }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .status-green { color: #86efac; border-color: #16a34a; background: #052e16; }
+    .status-green .status-dot { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .status-yellow { color: #fde047; border-color: #eab308; background: #422006; }
+    .status-yellow .status-dot { background: #eab308; box-shadow: 0 0 8px #eab308; }
+    .status-red { color: #fca5a5; border-color: #dc2626; background: #450a0a; }
+    .status-red .status-dot { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+    .chat-box { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 14px; min-height: 260px; max-height: 440px; overflow-y: auto; margin-bottom: 14px; }
+    .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 10px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+    .user-msg { background: #1d4ed8; color: #fff; }
+    .bot-msg { background: #1e293b; border: 1px solid #334155; color: #e2e8f0; }
+    .err-msg { background: #450a0a; border: 1px solid #dc2626; color: #fecaca; }
+    .hitl-panel { display: none; background: #422006; border: 1px solid #f59e0b; border-radius: 8px; padding: 12px; margin-bottom: 14px; }
+    .hitl-panel.active { display: block; }
+    .hitl-title { font-weight: 600; color: #fde68a; margin-bottom: 8px; }
+    .form-row { display: flex; flex-direction: column; gap: 10px; }
+    textarea, input[type="text"] { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
+    .file-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .file-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .file-chip { display: inline-flex; align-items: center; gap: 6px; background: #0f172a; border: 1px solid #475569; border-radius: 6px; padding: 4px 10px; font-size: 12px; color: #e2e8f0; }
+    .file-chip button { background: transparent; color: #fca5a5; padding: 0 2px; font-size: 14px; line-height: 1; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+    button { background: #2563eb; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.muted { background: #334155; }
+    button.muted:hover { background: #475569; }
+    button.secondary { background: #16a34a; }
+    button.secondary:hover { background: #15803d; }
+    .thread-info { font-size: 12px; color: #94a3b8; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="header-row">
+      <h1>Multimodal Chart & Screenshot Analyst</h1>
+      <div id="statusBadge" class="status-badge status-green">
+        <span class="status-dot"></span>
+        <span id="statusText">Ready</span>
+      </div>
+    </div>
+    <p class="sub">Upload one or more charts or screenshots, ask a question, and handle human-in-the-loop review in one place.</p>
+
+    <div class="passkey-bar">
+      <label for="passkeyInput">Demo Passkey</label>
+      <input id="passkeyInput" type="password" placeholder="Enter demo passkey..." autocomplete="off" />
+    </div>
+
+    <div id="chatBox" class="chat-box">
+      <div class="msg bot-msg">Ready. Enter the demo passkey, select one or more images, and ask your question below.</div>
+    </div>
+
+    <div id="hitlPanel" class="hitl-panel">
+      <div class="hitl-title">Human Review Requested</div>
+      <div id="hitlReason" class="msg bot-msg"></div>
+      <div class="form-row">
+        <input id="hitlFeedback" type="text" placeholder="Optional notes or clarification for the analyst..." />
+        <div class="controls">
+          <button id="approveBtn" class="secondary" type="button">Approve & Continue</button>
+        </div>
+      </div>
+    </div>
+
+    <form id="analyzeForm" class="form-row">
+      <div class="file-row">
+        <input id="fileInput" type="file" accept="image/*" multiple />
+        <button id="clearFilesBtn" class="muted" type="button">Clear All</button>
+      </div>
+      <div id="selectedFilesList" class="file-list"></div>
+      <div id="selectedFilesCount" class="thread-info">No files selected yet.</div>
+      <textarea id="questionInput" rows="2" placeholder="Ask a question about the uploaded chart(s) or screenshot(s)..." required></textarea>
+      <div class="controls">
+        <button id="sendBtn" type="submit">Analyze</button>
+      </div>
+    </form>
+
+    <div id="threadInfo" class="thread-info">Thread ID: none</div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
