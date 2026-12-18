@@ -1,11 +1,8 @@
 # Multimodal Chart & Screenshot Analyst
 
+**Live Demo App:** https://multimodal-chart-analyst-814923894075.northamerica-northeast2.run.app
+
 A multi-agent LangGraph application with FastAPI SSE streaming, Human-in-the-Loop (HITL) interrupt checkpointing, vision-language extraction, structured executive reporting, and shared passkey authentication deployed on Google Cloud Run.
-
-## Demo & Screenshots
-
-### 30-Second Walkthrough Video
-- **30s Demo Video:** [Add 30-second demo video link here]
 
 ### Screenshots
 - **Ready State & Passkey Bar:** ![Ready State](Readme%20SC/SC1.png)
