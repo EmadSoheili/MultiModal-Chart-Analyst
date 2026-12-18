@@ -9,8 +9,11 @@
     body { margin: 0; background: #0f172a; color: #e2e8f0; display: flex; justify-content: center; padding: 24px; }
     .app { width: 100%; max-width: 860px; background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; }
     .header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+    .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     h1 { margin: 0; font-size: 20px; color: #f8fafc; }
     .sub { margin: 0 0 14px; font-size: 13px; color: #94a3b8; }
+    .repo-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #f8fafc; background: #0f172a; border: 1px solid #475569; text-decoration: none; }
+    .repo-btn:hover { background: #334155; border-color: #64748b; }
     .passkey-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
     .passkey-bar label { font-size: 13px; font-weight: 600; color: #cbd5e1; white-space: nowrap; }
     .passkey-bar input { flex: 1; min-width: 180px; padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #1e293b; color: #f8fafc; }
@@ -51,9 +54,17 @@
   <div class="app">
     <div class="header-row">
       <h1>Multimodal Chart & Screenshot Analyst</h1>
-      <div id="statusBadge" class="status-badge status-green">
-        <span class="status-dot"></span>
-        <span id="statusText">Ready</span>
+      <div class="header-actions">
+        <a
+          class="repo-btn"
+          href="https://github.com/EmadSoheili/MultiModal-Chart-Analyst"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub Repo</a>
+        <div id="statusBadge" class="status-badge status-green">
+          <span class="status-dot"></span>
+          <span id="statusText">Ready</span>
+        </div>
       </div>
     </div>
     <p class="sub">Upload one or more charts or screenshots, ask a question, and handle human-in-the-loop review in one place.</p>
