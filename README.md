@@ -37,11 +37,15 @@ uv run uvicorn src.api:app --host 0.0.0.0 --port 8080 --reload
 
 Add these variables to `.env`:
 ~~~env
-GOOGLE_API_KEY=your_google_api_key
 HUGGINGFACEHUB_API_TOKEN=your_hf_token
-DEMO_PASSKEY=your_demo_passkey
-LANGSMITH_API_KEY=your_langsmith_api_key
+GOOGLE_API_KEY=your_google_api_key
+
 LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=your_langsmith_api_key
+LANGSMITH_PROJECT=your_langsmith_project
+LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+
+DEMO_PASSKEY=your_demo_passkey
 ~~~
 
 Open `http://127.0.0.1:8080` in Safari.
@@ -50,4 +54,4 @@ Open `http://127.0.0.1:8080` in Safari.
 1. Store `DEMO_PASSKEY`, `GOOGLE_API_KEY`, and `HUGGINGFACEHUB_API_TOKEN` in Google Secret Manager.
 2. Deploy the service on port `8080` and map `DEMO_PASSKEY:latest` to the `DEMO_PASSKEY` environment variable.
 3. Rotate `DEMO_PASSKEY` in Secret Manager to update passkey access from one place.
-```[cite: 7, 8, 9]
+[cite: 7, 8, 9]
