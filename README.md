@@ -10,7 +10,7 @@ A multi-agent LangGraph application with FastAPI SSE streaming, Human-in-the-Loo
 ### Screenshots
 - **Ready State & Passkey Bar:** ![Ready State](Readme%20SC/SC1.png)
 - **Human-in-the-Loop Review:** ![Human-in-the-Loop Review](Readme%20SC/SC2.png)
-- **Completed 3-Paragraph Report:** ![Completed Report](Readme%20SC/SC3.jpg)
+- **Completed 3-Paragraph Report:** ![Completed Report](Readme%20SC/SC3.png)
 
 ## Key Features
 * Multi-image upload and parallel extraction via `src/vision.py` and `src/graph.py`
